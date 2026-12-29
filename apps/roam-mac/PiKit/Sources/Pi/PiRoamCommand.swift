@@ -11,10 +11,8 @@
 // refresh. A Debug build reads it once, for its Node, and keeps it for the run. Its probes of the file system (the
 // checkout's pi-roam, the Node on the `PATH`) run off the main actor.
 //
-// Every pi-roam the app runs, this one and the start's (LocalPi.swift), has `HOME` set to the app's home folder
-// (`piRoamEnvironment`): the app finds the default Pi under `URL.homeDirectory`, which `CFFIXED_USER_HOME` moves, while
-// pi-roam reads `HOME`, which the app's and the login shell's environments keep at the real one. So both agree on where
-// this Mac's Pis are, also for an app given a home of its own (the UI tests' temporary home).
+// Every pi-roam the app runs, this one and the start's (LocalPi.swift), uses the same home as the app's sockets
+// (PiRoamHome): `URL.homeDirectory`, which `CFFIXED_USER_HOME` moves, with a separate home underneath for Pre.
 
 import Darwin
 import Foundation
@@ -44,8 +42,8 @@ final class PiRoamCommand {
 
 	/// Which pi-roam it is.
 	let program: Program
-	/// The home folder pi-roam runs with and from: the app's (`URL.homeDirectory`).
-	private let home: URL
+	/// The home folder pi-roam runs with and from.
+	let home: PiRoamHome
 	/// The Node a checkout's pi-roam runs with when the login shell's `PATH` has none.
 	private let fallbackNode: URL
 	/// The login shell's environment, for a checkout's Node.
@@ -56,7 +54,7 @@ final class PiRoamCommand {
 	/// The pi-roam `program` names, run with `home` as its home folder (the app's; a test's own); a checkout's runs
 	/// with the Node on the `PATH` of what `environment` gives, else `fallbackNode` (Homebrew's).
 	init(
-		_ program: Program, home: URL = .homeDirectory, fallbackNode: URL = PiRoamCommand.homebrewNode,
+		_ program: Program, home: PiRoamHome = .app, fallbackNode: URL = PiRoamCommand.homebrewNode,
 		environment: @escaping @Sendable () async -> [String: String] = { await LoginEnvironment.read() }
 	) {
 		self.program = program
@@ -71,12 +69,14 @@ final class PiRoamCommand {
 	/// The app's pi-roam: the runtime copy's of the bundle's payload `payload` (its copies `copies`), else the checkout
 	/// the Info.plist of `bundle` names (`PiCheckout`, a Debug build's), else none.
 	static func forApp(payload: URL?, copies: RuntimeCopies, bundle: Bundle) -> PiRoamCommand {
-		if let payload { return PiRoamCommand(.runtime(payload: payload, copies: copies)) }
+		let home = copies.home
+		if let payload { return PiRoamCommand(.runtime(payload: payload, copies: copies), home: home) }
 		// A trust boundary of a kind: the bundle's Info.plist, empty in a Release build.
-		guard let path = bundle.object(forInfoDictionaryKey: "PiCheckout") as? String, !path.isEmpty else {
-			return PiRoamCommand(.none)
+		guard !home.isPre, let path = bundle.object(forInfoDictionaryKey: "PiCheckout") as? String, !path.isEmpty else {
+			return PiRoamCommand(.none, home: home)
 		}
-		return PiRoamCommand(.checkout(URL(filePath: path, directoryHint: .isDirectory).standardizedFileURL))
+		let checkout = URL(filePath: path, directoryHint: .isDirectory).standardizedFileURL
+		return PiRoamCommand(.checkout(checkout), home: home)
 	}
 
 	/// Runs pi-roam with `arguments` to its end, at most `deadline`, from its home folder, its output kept.
@@ -85,7 +85,7 @@ final class PiRoamCommand {
 	func run(_ arguments: [String], deadline: Duration) async throws -> ChildOutcome {
 		let (executable, command, environment) = try await resolved()
 		return try await ChildProcess.run(
-			executable, command + arguments, environment: environment, directory: home, keepOutput: true,
+			executable, command + arguments, environment: environment, directory: home.directory, keepOutput: true,
 			deadline: deadline)
 	}
 
@@ -96,7 +96,7 @@ final class PiRoamCommand {
 			let copy = try await copies.copy(of: payload)
 			return (
 				copy.node, [copy.roam.path(percentEncoded: false)],
-				piRoamEnvironment(ProcessInfo.processInfo.environment, home: home)
+				home.environment(ProcessInfo.processInfo.environment)
 			)
 		case .checkout(let checkout):
 			let bin = checkout.appending(path: "apps/roam/src/bin.ts", directoryHint: .notDirectory)
@@ -104,7 +104,7 @@ final class PiRoamCommand {
 			let node = try await checkoutNode()
 			let flags = ["--conditions=source", "--disable-warning=ExperimentalWarning"]
 			return (
-				node.url, flags + [bin.path(percentEncoded: false)], piRoamEnvironment(node.environment, home: home)
+				node.url, flags + [bin.path(percentEncoded: false)], home.environment(node.environment)
 			)
 		case .none:
 			throw PiRoamCommandError.noPiRoam
@@ -147,12 +147,33 @@ final class PiRoamCommand {
 	}
 }
 
-/// `environment` with `HOME` the home folder `home` (the app's, `URL.homeDirectory`), without its trailing slash, for
-/// a pi-roam the app runs: pi-roam finds this Mac's Pis under `HOME`, the app under its home folder.
-func piRoamEnvironment(_ environment: [String: String], home: URL = .homeDirectory) -> [String: String] {
-	var path = home.path(percentEncoded: false)
-	while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-	var environment = environment
-	environment["HOME"] = path
-	return environment
+/// The home shared by Pi Roam's commands, runtime copies and socket discovery, independent of the login shell's HOME.
+struct PiRoamHome: Sendable {
+	static let app = PiRoamHome(bundleIdentifier: Bundle.main.bundleIdentifier)
+
+	let directory: URL
+	let isPre: Bool
+
+	init(bundleIdentifier: String?, userHome: URL = .homeDirectory) {
+		isPre = bundleIdentifier == "com.drewpayment.pi-roam-pre"
+		directory = isPre ? userHome.appending(path: ".pi-roam-pre", directoryHint: .isDirectory) : userHome
+	}
+
+	/// Pi Roam reads HOME; a child's Foundation reads CFFIXED_USER_HOME.
+	func environment(_ environment: [String: String]) -> [String: String] {
+		var path = directory.path(percentEncoded: false)
+		while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+		var environment = environment
+		environment["HOME"] = path
+		if isPre {
+			environment["CFFIXED_USER_HOME"] = path
+			// The CLI's internal restart target and pinned directories must never name another Pi.
+			environment["PI_ROAM_HAND_OVER"] = nil
+			environment["PI_ROAM_PI_DIRS"] = nil
+			// Use the runtime's tools, not overrides from the login shell.
+			environment["PI_ROAM_PI_ENV_DAEMONS"] = nil
+			environment["ESBUILD_BINARY_PATH"] = nil
+		}
+		return environment
+	}
 }

@@ -300,7 +300,9 @@ import Testing
 				#"{"kind":"running","pid":4242,"workers":[],"port":51235,"version":"0.0.1","startedAt":1,"failing":[]}"#,
 			command: nil, in: try data("live"))
 		defer { held.close() }
-		let roam = PiRoamCommand(.checkout(Checkout.root), home: home, environment: Self.environment)
+		let roam = PiRoamCommand(
+			.checkout(Checkout.root), home: PiRoamHome(bundleIdentifier: nil, userHome: home),
+			environment: Self.environment)
 		// Pi Roam's first start from source reads its whole module graph from a cold disk: on a CI runner that alone
 		// can outlast the list's deadline (`deadline`). One start first, unbounded by it, so the list's own run is what
 		// that deadline bounds.

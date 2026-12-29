@@ -87,13 +87,71 @@ import Testing
 		let programs: [PiRoamCommand.Program] = [
 			.checkout(checkout), .runtime(payload: fixture.payload, copies: RuntimeCopies(root: fixture.root)),
 		]
+		let givenHome = PiRoamHome(bundleIdentifier: nil, userHome: home)
 		for program in programs {
-			let outcome = try await PiRoamCommand(program, home: home) { login }.run(
+			let outcome = try await PiRoamCommand(program, home: givenHome) { login }.run(
 				["list", "--json"], deadline: .seconds(30))
 			#expect(outcome.end == .exited(0))
 		}
 		let given = String(home.path(percentEncoded: false).dropLast())
 		#expect(fixture.homes == [given, given])
+	}
+
+	@Test func preUsesOnePrivateHomeForTheRuntimeCommandsAndSocketDiscovery() async throws {
+		let fixture = try StandInRuntime()
+		defer { fixture.done() }
+		let user = piDataDirectory(fixture.folder)  // pwd reports /private/tmp, not /tmp.
+		let home = PiRoamHome(bundleIdentifier: "com.drewpayment.pi-roam-pre", userHome: user)
+		let path = "\(user.path)/.pi-roam-pre"
+		let login = [
+			"HOME": "/elsewhere", "CFFIXED_USER_HOME": "/other", "PI_ROAM_HAND_OVER": "other Pi",
+			"PI_ROAM_PI_DIRS": "other directories", "PI_ROAM_PI_ENV_DAEMONS": "/other/daemons",
+			"ESBUILD_BINARY_PATH": "/other/esbuild",
+		]
+		#expect(home.environment(login) == ["HOME": path, "CFFIXED_USER_HOME": path])
+		let copies = RuntimeCopies.forApp(home: home)
+		#expect(copies.root.path == "\(path)/Library/Application Support/Pi/runtime")
+		let pis = LocalPis.forApp(payload: fixture.payload, copies: copies)
+		let data = pis.defaultPi.channel.dataDirectory
+		#expect(data.path == "\(path)/Library/Application Support/Pi/pis/default")
+		let dev = try #require(pis.start(of: .local(name: "dev"))?.channel.dataDirectory)
+		#expect(dev.path == "\(path)/Library/Application Support/Pi/pis/dev")
+		let pi = LocalPi(dataDirectory: data, payload: fixture.payload, copies: copies) { login }
+		pi.startAsked()
+		try await until("Pre finished starting") { pi.state != .idle && !pi.state.isStarting }
+		#expect(pi.state == .started)
+		let roam = PiRoamCommand.forApp(payload: fixture.payload, copies: copies, bundle: .main)
+		let source = ThisMacSource(roam: roam, defaults: fixture.defaults)
+		let other = #"{"v":1,"pis":[{"name":"dev","state":"running","dataDir":"/elsewhere/dev"}]}"#
+		try Data(other.utf8).write(to: fixture.listing)
+		await source.refresh()
+		guard case .failed(_, let kept) = source.listing else {
+			Issue.record("Pre accepted a listing of another home")
+			return
+		}
+		#expect(kept.map(\.routes) == [[.socket(dataDirectory: data)]])
+		let own = #"{"v":1,"pis":[{"name":"dev","state":"stopped","dataDir":"\#(dev.path)"}]}"#
+		try Data(own.utf8).write(to: fixture.listing)
+		await source.refresh()
+		#expect(source.listing.pis.map(\.routes) == [[.socket(dataDirectory: data)], [.socket(dataDirectory: dev)]])
+		await pi.stop()
+		#expect(fixture.homes == [path, path, path, path])
+		let runs = fixture.runs
+		#expect(runs.contains { $0.contains(" start --port 0|cwd=\(path)|") })
+		#expect(runs.contains { $0.contains(" list --json|cwd=\(path)|") })
+		#expect(runs.contains { $0.contains(" stop|cwd=\(path)|") })
+	}
+
+	@Test(arguments: ["com.earendil.pi-roam", "com.earendil.pi-roam.dev"])
+	func theOfficialAppsKeepTheUsersHome(_ identifier: String) {
+		let user = URL(filePath: "/Users/person", directoryHint: .isDirectory)
+		let home = PiRoamHome(bundleIdentifier: identifier, userHome: user)
+		#expect(home.directory == user)
+		#expect(home.environment([:]) == ["HOME": user.path])
+		let login = [
+			"HOME": user.path, "PI_ROAM_PI_ENV_DAEMONS": "/other/daemons", "ESBUILD_BINARY_PATH": "/other/esbuild",
+		]
+		#expect(home.environment(login) == login)
 	}
 
 	@Test func aCheckoutWithoutPiRoamFails() async throws {
@@ -238,6 +296,16 @@ import Testing
 		}
 		#expect(found == payload)
 		#expect(foundCopies === copies)
+		let pre = try bundle("pre", ["CFBundleIdentifier": "com.drewpayment.pi-roam-pre", "PiCheckout": "/checkout"])
+		let home = PiRoamHome(bundleIdentifier: pre.bundleIdentifier, userHome: folder)
+		let preCopies = RuntimeCopies.forApp(home: home)
+		#expect(RuntimeCopies.payload(in: pre) != nil, "Pre requires its runtime even when its manifest is missing")
+		let missing = PiRoamCommand.forApp(payload: nil, copies: preCopies, bundle: pre)
+		guard case .none = missing.program else {
+			Issue.record("Pre fell back to a checkout")
+			return
+		}
+		#expect(missing.home.directory == home.directory)
 		let fromCheckout = PiRoamCommand.forApp(payload: nil, copies: copies, bundle: checkout).program
 		guard case .checkout(let folder) = fromCheckout else {
 			Issue.record("a checkout's pi-roam is its checkout's, not \(fromCheckout)")

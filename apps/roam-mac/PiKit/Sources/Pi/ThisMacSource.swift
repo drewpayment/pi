@@ -49,11 +49,11 @@ final class ThisMacSource: PiSource {
 	/// This Mac's Pis as `pi-roam` lists them, the default Pi in the home folder `home` (the app's) always among them,
 	/// their Radius server ids kept in `defaults`.
 	init(
-		roam: PiRoamCommand, home: URL = .homeDirectory, defaults: UserDefaults = .standard,
+		roam: PiRoamCommand, home: URL? = nil, defaults: UserDefaults = .standard,
 		deadline: Duration = ThisMacSource.deadline
 	) {
 		self.roam = roam
-		self.home = home
+		self.home = home ?? roam.home.directory
 		self.defaults = defaults
 		self.deadline = deadline
 	}
@@ -70,6 +70,13 @@ final class ThisMacSource: PiSource {
 				throw ListFailure.ended(outcome.end, line: outcome.lastErrorLine)
 			}
 			let listed = try await Self.read(outcome.output)
+			if roam.home.isPre {
+				// Never probe a socket from a listing of another home. Pi Roam reports real paths.
+				let root = piDataDirectory(home)
+				guard listed.allSatisfy({ $0.dataDirectory == Pi.dataDirectory(of: $0.name, home: root) }) else {
+					throw ListFailure.badAnswer
+				}
+			}
 			let pis = Self.pis(listed, home: home)
 			await askRadius(of: pis)
 			listing = .loaded(withRadius(pis))
