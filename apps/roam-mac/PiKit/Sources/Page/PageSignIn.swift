@@ -30,8 +30,10 @@ enum KeptSignIn: Equatable {
 	case failed
 }
 
-/// What redeeming an owner link gave.
+/// What asking for and redeeming a sign-in link gave.
 enum Redemption: Equatable {
+	/// The person cancelled the device-link prompt before any post.
+	case cancelled
 	/// The sign-in Pi Roam answered with, kept in the document's storage.
 	case kept(String)
 	/// Pi Roam refused the link (403): used up or expired.

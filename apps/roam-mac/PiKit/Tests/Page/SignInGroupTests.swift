@@ -123,8 +123,9 @@ import Testing
 	/// Windows on one Pi taking their turns (WindowUnderTest.swift), with no WebKit and no window.
 	@Suite(.timeLimit(.minutes(1))) @MainActor struct Turns {
 		/// Runs `body` with `count` windows just opened on one Pi, none running yet, its posts held; ends them after.
-		private func windows(_ count: Int, _ body: ([WindowUnderTest]) async throws -> Void) async throws {
-			let pi = StandInPi()
+		private func windows(
+			_ count: Int, on pi: StandInPi = StandInPi(), _ body: ([WindowUnderTest]) async throws -> Void
+		) async throws {
 			pi.holdsPosts = true
 			let windows = (0..<count).map { _ in WindowUnderTest(pi) }
 			var failure: (any Error)?
@@ -188,6 +189,112 @@ import Testing
 				#expect(pi.posts == 1 && pi.redeemed.isEmpty, "the first post still held")
 				pi.release()
 				try await windows[0].loadRoute()
+			}
+		}
+
+		// drewpayment/pi #1: cancelling the device-link prompt is not a connection failure.
+		@Test func cancellingDirectSignInLeavesBothWindowsSignedOutUntilSignIn() async throws {
+			let pi = StandInPi(origin: URL(string: "https://pi.example:8444")!)
+			try await windows(2, on: pi) { windows in
+				pi.connection.holdsLinks = true
+				pi.connection.linkError = CancellationError()
+				try await redeeming(windows[0])
+				try await until("the device link requested") { pi.connection.linkAsks == 1 }
+				try await redeeming(windows[1])
+				// The second window checked its document again on its turn and joined the first flight.
+				try await until("both waiting for the link") { windows[1].view.scripts == 2 }
+				pi.release()
+				for window in windows {
+					try await until("the turn ended") { !window.state.isSigningIn || window.model.machine.recovered }
+					#expect(window.state == .signedOut(origin: pi.origin))
+					#expect(!window.model.machine.recovered && window.view.stoppedAnswering == 0)
+				}
+				#expect(pi.connection.linkAsks == 1 && pi.posts == 0)
+				pi.connection.linkError = nil
+				windows[0].model.signIn()
+				try await windows[0].show()
+				#expect(pi.connection.linkAsks == 2 && pi.posts == 1)
+				#expect(windows[1].state == .signedOut(origin: pi.origin))
+			}
+		}
+
+		/// Restarts a window that joined the owner's prompt, holding Cancel until the test releases it.
+		private func restartJoinedWindow(_ joined: WindowUnderTest, owner: WindowUnderTest) async throws {
+			let connection = owner.pi.connection
+			connection.holdsLinks = true
+			connection.linkError = CancellationError()
+			try await redeeming(owner)
+			try await until("the device link requested") { connection.linkAsks == 1 }
+			try await redeeming(joined)
+			try await until("the second window joined") { joined.model.prompt != nil }
+			joined.runs[0].cancel()
+			joined.run()
+			try await until("the second window asked again") { joined.view.loads.count == 2 }
+		}
+
+		// drewpayment/pi#1: the flight ends while the restarted window opens its sign-in document again.
+		@Test(arguments: [false, true])
+		func cancellingDirectSignInAfterAJoinedWindowRestarts(ownerRetries: Bool) async throws {
+			try await windows(2) { windows in
+				let owner = windows[0]
+				let joined = windows[1]
+				let pi = owner.pi
+				try await restartJoinedWindow(joined, owner: owner)
+				pi.release()
+				try await until("the prompt dismissed") { owner.state == .signedOut(origin: pi.origin) }
+				#expect(pi.connection.linkAsks == 1 && pi.posts == 0)
+				pi.connection.linkError = nil
+				if ownerRetries {
+					owner.model.signIn()
+					try await owner.show()
+				}
+				try await joined.openSignIn()
+				try await until("the second turn ended") { !joined.state.isSigningIn }
+				try #require(joined.state == .signedOut(origin: pi.origin))
+				#expect(pi.checks.isEmpty && joined.view.loads.count == 2)
+				joined.model.signIn()
+				try await joined.show()
+				#expect(pi.connection.linkAsks == 2 && pi.posts == 1)
+			}
+		}
+
+		// drewpayment/pi#1: Cancel can also arrive while the restarted window checks a token.
+		@Test(arguments: [false, true])
+		func cancellingWhileAJoinedWindowChecksASignIn(shared: Bool) async throws {
+			try await windows(2) { windows in
+				let owner = windows[0]
+				let joined = windows[1]
+				let pi = owner.pi
+				try await restartJoinedWindow(joined, owner: owner)
+				let token = "signed-in-elsewhere"
+				pi.accepted.insert(token)
+				pi.holdsChecks = token
+				if shared {
+					SignInGroup.kept[pi.store] = (pi.origin, token)
+				} else {
+					joined.view.stored = token
+				}
+				try await joined.openSignIn()
+				try await until("the token check held") { pi.checks == [token] }
+				pi.connection.release()
+				try await until("the prompt dismissed") { owner.state == .signedOut(origin: pi.origin) }
+				pi.release()
+				try await until("the second turn ended") { !joined.state.isSigningIn }
+				#expect(joined.state == .signedOut(origin: pi.origin))
+				#expect(joined.view.stored == (shared ? nil : token))
+				#expect(pi.connection.linkAsks == 1 && pi.posts == 0)
+			}
+		}
+
+		@Test func aLinkRequestFailureStillWaitsForThePi() async throws {
+			try await windows(1) { windows in
+				let window = windows[0]
+				window.pi.connection.linkError = URLError(.timedOut)
+				window.run()
+				try await window.openSignIn()
+				try await until("the link request failed") { window.view.stoppedAnswering == 1 }
+				#expect(window.state == .waitingForPi && window.model.machine.recovered)
+				#expect(window.pi.posts == 0)
 			}
 		}
 
@@ -370,6 +477,7 @@ import Testing
 		weak var page: StandInView?
 		var signInPage: (any PageSignIn.Evaluator)? { page }
 		var post: Task<Redemption, Never>?
+		var prompt: SignInGroup.Prompt?
 		/// How its sign-ins ended, in order.
 		private(set) var outcomes: [SignInGroup.Outcome] = []
 		/// How many times its turn asked whether its sign-in still counts: before and after each step, so a test can

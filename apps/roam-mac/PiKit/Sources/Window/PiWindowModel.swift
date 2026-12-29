@@ -32,6 +32,8 @@ final class PiWindowModel {
 	let pageModel: PageModel
 	/// The page in WebKit.
 	@ObservationIgnored private let host: PageHost
+	// The native sign-in sheet needs a window before the page may present its own dialogs.
+	@ObservationIgnored private let signInDialogs = PageDialogs()
 	/// The page's light or dark preference, as it said last.
 	@ObservationIgnored private(set) var appearance = Appearance.system
 	/// The files a drag carries out of the page (the bridge's `fileDrag`).
@@ -69,7 +71,7 @@ final class PiWindowModel {
 	) {
 		self.refreshPis = refreshPis
 		// Made once, for the connection and the store alike.
-		let (connection, storeID) = route.connection()
+		let (connection, storeID) = route.connection(signInDialogs: signInDialogs)
 		host = PageHost(storeID: storeID, downloads: downloads, open: open)
 		pageModel = PageModel(
 			WindowMachine(route: shown), connection: connection, storeID: storeID, outbox: host.bridge.outbox)
@@ -115,6 +117,7 @@ final class PiWindowModel {
 		// By the attachment, not the window, which is held weakly: one released without closing left its parts in.
 		if closing != nil { detach() }
 		self.window = window
+		signInDialogs.window = window
 		// No window tabs: any tabs are the page's (ERNDL-1107), and a tab bar would grow the bar the titlebar area is
 		// measured from. The app turns automatic tabbing off before its first window (PiApp.swift: windows tabbed
 		// before their model is attached stay so); this window never joins one either.
@@ -167,6 +170,7 @@ final class PiWindowModel {
 		keyboard = nil
 		sideButtons = nil
 		host.dialogs.window = nil
+		signInDialogs.window = nil
 		tracker.detach()
 		closing?.removeAll()
 		closing = nil

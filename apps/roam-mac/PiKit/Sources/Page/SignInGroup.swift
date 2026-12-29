@@ -26,17 +26,20 @@ import Foundation
 /// The windows of each Pi signing in: their turns, the sign-in in flight per Pi, and the sign-in each Pi gave last.
 @MainActor
 enum SignInGroup {
-	/// A Pi's sign-in in flight: the origin it signs in to, its number and its post's outcome.
-	private struct Flight {
+	/// A prompt's cancellation belongs to every window that took its flight, even across a restart of its run.
+	@MainActor final class Prompt {
+		fileprivate(set) var cancelled = false
+	}
+
+	/// A Pi's sign-in in flight: the origin it signs in to, its prompt and its post's outcome.
+	fileprivate struct Flight {
 		let origin: URL
-		let number: Int
+		let prompt: Prompt
 		let outcome: Task<Redemption, Never>
 	}
 
 	/// The flights under way, by data store.
-	private static var flights: [UUID: Flight] = [:]
-	/// How many flights started, which numbers each: a flight ends only its own entry.
-	private static var numbered = 0
+	fileprivate static var flights: [UUID: Flight] = [:]
 	/// How many windows of each Pi sign in.
 	private static var signing: [UUID: Int] = [:]
 
@@ -65,16 +68,17 @@ enum SignInGroup {
 			guard flight.origin == origin else { return .busy(flight.outcome) }
 			return .joined(flight.outcome)
 		}
-		numbered += 1
-		let number = numbered
+		let prompt = Prompt()
 		let outcome = Task { () -> Redemption in
 			let redemption = await post()
-			if flights[id]?.number == number { flights[id] = nil }
+			// Record Cancel before a restarted window can ask for a new flight, not when the old turn resumes.
+			if case .cancelled = redemption { prompt.cancelled = true }
+			if flights[id]?.prompt === prompt { flights[id] = nil }
 			if case .kept(let token) = redemption { kept[id] = (origin, token) }
 			endIfIdle(id)
 			return redemption
 		}
-		flights[id] = Flight(origin: origin, number: number, outcome: outcome)
+		flights[id] = Flight(origin: origin, prompt: prompt, outcome: outcome)
 		return .started(outcome)
 	}
 
@@ -110,6 +114,8 @@ enum SignInGroup {
 		/// The window's own post under way: a run started again waits for it, so the sign-in the Pi gives is kept in
 		/// its document, not for another window's.
 		var post: Task<Redemption, Never>? { get set }
+		/// The prompt this window started or joined in this sign-in, even if its run ended.
+		var prompt: Prompt? { get set }
 		/// Whether the sign-in `ticket` names still counts.
 		func counts(_ ticket: Ticket) -> Bool
 		/// Takes how the sign-in `ticket` names redeemed, if it still counts.
@@ -124,7 +130,7 @@ enum SignInGroup {
 
 	/// How a window's sign-in redeemed.
 	enum Outcome {
-		case kept, refused, failed
+		case kept, refused, cancelled, failed
 	}
 
 	/// What a window found of a sign-in before it posts a link: done, or one needed over the one its document holds
@@ -169,6 +175,8 @@ enum SignInGroup {
 				if member.post == outcome { member.post = nil }
 				guard member.counts(ticket) else { return }
 				switch (redemption, started) {
+				// A window that joined must not reopen the prompt the person just dismissed.
+				case (.cancelled, _): return member.redeemed(.cancelled, ticket)
 				case (.kept, true): return member.redeemed(.kept, ticket)
 				case (.refused, true): return member.redeemed(.refused, ticket)
 				case (.failed, true): return member.redeemed(.failed, ticket)
@@ -196,10 +204,13 @@ extension SignInGroup.Member {
 	/// valid is the Pi's windows' (`kept`).
 	fileprivate func lookUp(_ origin: URL, _ ticket: SignInGroup.Ticket) async -> SignInGroup.Found? {
 		guard counts(ticket) else { return nil }
+		// A joined window restarts without waiting for the prompt. Cancel takes precedence over either token.
+		if prompt?.cancelled == true { return .done(.cancelled) }
 		guard let page = signInPage else { return .done(.failed) }
 		let held: String?
 		let own = await PageSignIn.checkKept(on: origin, in: page)
 		guard counts(ticket) else { return nil }
+		if prompt?.cancelled == true { return .done(.cancelled) }
 		switch own {
 		case .valid(let token):
 			keepForWindows(token, of: origin, ticket)
@@ -211,6 +222,7 @@ extension SignInGroup.Member {
 		if let kept = SignInGroup.kept[storeID], kept.origin == origin {
 			let checked = await PageSignIn.check(kept.token, on: origin, in: page)
 			guard counts(ticket) else { return nil }
+			if prompt?.cancelled == true { return .done(.cancelled) }
 			switch checked {
 			case .valid: return .done(await reuse(kept.token, over: held, origin, ticket))
 			case .failed: return .done(.failed)
@@ -245,14 +257,24 @@ extension SignInGroup.Member {
 		guard counts(ticket) else { return nil }
 		let connection = connection
 		let taken = SignInGroup.flight(storeID, to: origin) { [weak self] () -> Redemption in
-			guard let link = try? await connection.signInLink(for: origin) else { return .failed }
+			let link: URL
+			do {
+				link = try await connection.signInLink(for: origin)
+			} catch is CancellationError where !Task.isCancelled {
+				// The direct Pi's Cancel button, not a task cancelled during a socket request.
+				return .cancelled
+			} catch {
+				return .failed
+			}
 			// The page is held to the post's end by the call that posts in it: in the app the page is the window's model
 			// (PiWindowModel.swift, the page model's view), so the window's model is held to the post's end, as the
 			// sign-in it sends finishes with its window.
 			guard let self, counts(ticket), let page = signInPage else { return .failed }
 			return await PageSignIn.redeem(link, on: origin, in: page)
 		}
-		// A run started again waits for this window's own post.
+		// A run started again waits only for its own post, but respects Cancel on either window's prompt.
+		if case .busy = taken { return taken }
+		prompt = SignInGroup.flights[storeID]?.prompt
 		if case .started(let outcome) = taken { post = outcome }
 		return taken
 	}
@@ -268,7 +290,9 @@ extension SignInGroup.Member {
 		var over = over
 		for _ in 0..<SignInGroup.keepTries {
 			guard counts(ticket), let page = signInPage else { return .failed }
-			switch await PageSignIn.keep(token, over: over, on: origin, in: page) {
+			let keeping = await PageSignIn.keep(token, over: over, on: origin, in: page)
+			if prompt?.cancelled == true { return .cancelled }
+			switch keeping {
 			case .kept: return .kept
 			case .failed: return .failed
 			case .other: break
@@ -277,6 +301,7 @@ extension SignInGroup.Member {
 			let checked = await PageSignIn.checkKept(on: origin, in: page)
 			// A late check touches no kept sign-in of the Pi's windows.
 			guard counts(ticket) else { return .failed }
+			if prompt?.cancelled == true { return .cancelled }
 			switch checked {
 			case .valid(let found):
 				keepForWindows(found, of: origin, ticket)

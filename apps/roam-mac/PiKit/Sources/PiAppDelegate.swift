@@ -67,7 +67,7 @@ public final class PiAppDelegate: NSObject, NSApplicationDelegate {
 		let thisMac = ThisMacSource(roam: .forApp(payload: payload, copies: copies, bundle: .main))
 		let radius = RadiusSource(defaultPi: localPis.defaultPi.channel)
 		let opener = WindowOpener()
-		let directory = PiDirectory(sources: [thisMac, radius], localPis: localPis)
+		let directory = PiDirectory(sources: [thisMac, radius, DirectSource()], localPis: localPis)
 		let background = Background(actions: .app(directory: directory, localPis: localPis))
 		let windows = OpenWindows()
 		// The app's URL scheme is its bundle identifier (App/Info.plist).

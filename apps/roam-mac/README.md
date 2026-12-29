@@ -581,7 +581,7 @@ extended attribute holding a code signature makes no delta at all (only Mach-O f
 Each window shows one Pi and can be switched to another in place:
 
 - **The directory of Pis** (`PiDirectory.swift`, which the app's delegate owns and the windows read from the
-  environment): its sources' Pis (`Pi.swift`: an identity, a state, routes best first), merged by identity. Two sources:
+  environment): its sources' Pis (`Pi.swift`: an identity, a state, routes best first), merged by identity. Three sources:
   - This Mac (`ThisMacSource.swift`): `pi-roam list --json` run by the app's `pi-roam` (`PiRoamCommand.swift`: a Release
     app's runtime copy, a Debug build's checkout), its answer read as wire input; the default Pi always listed, the one
     the app starts. Each Pi says the Radius server id it registered as: a running Pi is asked (the Radius plugin's
@@ -603,6 +603,15 @@ Each window shows one Pi and can be switched to another in place:
     listing offers the default Pi's sign-in; Radius not offering Pi to the account is a listing of its own, and so is a
     default Pi without the Radius commands (an older version of Pi Roam). While the default Pi does not run or starts,
     it stays loading until its first answer, then keeps its Pis in a failed listing.
+  - Direct connections (`DirectSource.swift`): in a window's switcher choose **Add Pi by URL** and enter a trusted
+    HTTPS origin, including the port if needed. No Radius account is required. If the window needs a sign-in, create
+    a device link on that Pi in Settings → Sign-ins and security → Sign in another device. Paste it in the sign-in
+    sheet, not the address field. Cancel leaves the window signed out until you choose Sign In.
+    The switcher saves only the origin and optional name (`directPis`). On refresh it checks the sign-in endpoint
+    and public app manifest without credentials or redirects (`DirectProbe.swift`). A proxy that blocks either can
+    make a working Pi appear unavailable. **Manage Direct Pis** lets you rename, change the address or remove a Pi.
+    Each origin has its own WebKit store. Changing the address does not transfer a session. Removing an entry does
+    not close windows or sign out; sign out in Pi first to end the session.
 
   A Pi listed by several sources is one Pi, shown in the section of the first source that lists it, named as that source
   says, its routes each source's in turn. Its state is the first source's, unless that source could not tell (unknown,

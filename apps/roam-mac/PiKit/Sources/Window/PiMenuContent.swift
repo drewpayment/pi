@@ -49,6 +49,7 @@ struct PiMenuContent: View {
 		}
 	}
 
+	@Environment(\.refreshPis) private var refreshPis
 	let directory: PiDirectory
 	let pick: Pick
 	/// Which menu it fills.
@@ -76,6 +77,29 @@ struct PiMenuContent: View {
 			case .loaded, .notEnabled, .unavailable: EmptyView()
 			}
 			items(pis.filter { !$0.shared })
+			if let direct = source as? DirectSource, case .window(let selection) = pick {
+				Button(String(localized: "Add Pi by URL…", bundle: .module)) {
+					if let id = direct.edit() {
+						refreshPis()
+						selection.wrappedValue = id
+					}
+				}
+				if !pis.isEmpty {
+					SwiftUI.Menu(String(localized: "Manage Direct Pis", bundle: .module)) {
+						ForEach(pis) { pi in
+							Button {
+								if let saved = direct.edit(pi.id), saved != pi.id {
+									refreshPis()
+									if selection.wrappedValue == pi.id { selection.wrappedValue = saved }
+								}
+							} label: {
+								Text(verbatim: pi.name)
+								if pi.name != pi.id.name { Text(verbatim: pi.id.name) }
+							}
+						}
+					}
+				}
+			}
 		}
 		let shared = pis.filter(\.shared)
 		if !shared.isEmpty {

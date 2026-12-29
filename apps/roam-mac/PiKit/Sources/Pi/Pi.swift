@@ -24,6 +24,8 @@ public struct Pi: Identifiable, Hashable, Sendable {
 		case local(name: String)
 		/// A Pi of a Radius account: its gateway (an address), its organization's id and its Radius server id.
 		case radius(gateway: String, organization: String, server: String)
+		/// A trusted HTTPS origin, never a sign-in link.
+		case direct(origin: URL)
 	}
 
 	/// A Pi's state, as its source last saw it.
@@ -56,6 +58,7 @@ public struct Pi: Identifiable, Hashable, Sendable {
 		/// Through Radius (RadiusConnection.swift): its gateway, its organization's id and its Radius server id, opened
 		/// by the Pi in the data directory `via`, the one signed in to the account (the default Pi).
 		case radius(gateway: String, organization: String, server: String, via: URL)
+		case direct(origin: URL)
 	}
 
 	/// Its identity.
@@ -117,6 +120,7 @@ extension Pi.ID {
 	var name: String {
 		switch self {
 		case .local(let name): name
+		case .direct(let origin): String(origin.absoluteString.dropFirst("https://".count))
 		case .radius(_, _, let server): String(server.prefix { $0 != "-" })
 		}
 	}
@@ -125,6 +129,7 @@ extension Pi.ID {
 	/// a Radius Pi through the default Pi's Radius connection (RadiusConnection.swift).
 	func presumedRoute(home: URL = .homeDirectory) -> Pi.Route {
 		switch self {
+		case .direct(let origin): .direct(origin: origin)
 		case .local(let name):
 			.socket(dataDirectory: Pi.dataDirectory(of: name, home: home))
 		case .radius(let gateway, let organization, let server):
@@ -143,7 +148,7 @@ extension Pi.ID {
 		switch self {
 		case .local(Pi.defaultName): "pi-roam"
 		case .local(let name) where Pi.isPiName(name): "pi-roam --pi \(name)"
-		case .local, .radius: nil
+		case .local, .radius, .direct: nil
 		}
 	}
 }

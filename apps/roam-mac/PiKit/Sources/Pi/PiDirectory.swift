@@ -66,7 +66,7 @@ public final class PiDirectory {
 		pis.filter { pi in
 			switch pi.id {
 			case .local: pi.state.isOn
-			case .radius: false
+			case .radius, .direct: false
 			}
 		}
 	}

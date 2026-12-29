@@ -153,6 +153,8 @@ final class PageModel: SignInGroup.Member {
 	/// This window's own post under way: a run started again waits for it, so the sign-in the Pi gives is kept in its
 	/// document, not for another window's.
 	@ObservationIgnored var post: Task<Redemption, Never>?
+	/// The prompt this sign-in started or joined, kept across runs but not across an explicit Sign in.
+	@ObservationIgnored var prompt: SignInGroup.Prompt?
 	/// The Pi's data store's identifier: its windows share one sign-in in flight by it.
 	@ObservationIgnored let storeID: UUID
 	/// How the window reaches its Pi.
@@ -227,6 +229,8 @@ final class PageModel: SignInGroup.Member {
 		if let post { _ = await post.value }
 		// Given up or replaced while it waited: the run after it picks the window up.
 		guard !Task.isCancelled, run == runs else { return }
+		// The person's Cancel still counts if the turn ended between runs and already cleared `post`.
+		if case .redeeming = state, prompt?.cancelled == true { apply(.redeemed(.cancelled)) }
 		apply(.runStarted)
 		let deferred = deferredLoad
 		deferredLoad = nil
@@ -481,6 +485,7 @@ final class PageModel: SignInGroup.Member {
 		// A sign-in starts (also the run's): the results of the effects before belong to no window any more.
 		let runStarted = if case .runStarted = event { true } else { false }
 		if (runStarted && next.state.isSigningIn) || (!before.isSigningIn && next.state.isSigningIn) { signIns += 1 }
+		if !next.state.isSigningIn { prompt = nil }
 		machine = next
 		// A route the table recorded is newer than the one the page left.
 		switch event {
@@ -662,8 +667,11 @@ final class PageModel: SignInGroup.Member {
 		case .ask:
 			(try? await connection.origin()).map { .connected(origin: $0) } ?? .noPi
 		case .check(let origin):
-			// No page, no check: a view that went changes nothing.
-			if let page = signInPage {
+			// A joined window can restart and reopen its document before the prompt ends. Another window's
+			// explicit retry must not sign this one in, even if Cancel came during its check.
+			if prompt?.cancelled == true {
+				.checked(.cancelled)
+			} else if let page = signInPage {
 				.checked(checked(await PageSignIn.checkKept(on: origin, in: page)))
 			} else {
 				nil
@@ -676,7 +684,8 @@ final class PageModel: SignInGroup.Member {
 
 	/// The `check` script's finding, as the state takes it.
 	private func checked(_ kept: KeptSignIn) -> WindowState.Checked {
-		switch kept {
+		if prompt?.cancelled == true { return .cancelled }
+		return switch kept {
 		case .valid: .valid(measured: view?.isMeasured == true)
 		case .none: .none
 		case .refused: .refused
@@ -701,6 +710,7 @@ final class PageModel: SignInGroup.Member {
 		switch outcome {
 		case .kept: apply(.redeemed(.kept(measured: view?.isMeasured == true)))
 		case .refused: apply(.redeemed(.refused))
+		case .cancelled: apply(.redeemed(.cancelled))
 		case .failed: apply(.redeemed(.failed))
 		}
 	}

@@ -204,8 +204,8 @@ enum NamedPiLine: Equatable {
 	/// (Radius lists it offline, or does not know its status), not in the account (its source answered without it, or
 	/// its account no longer has Pi), else none.
 	///
-	/// For another: none while its state says nothing (running, unknown), or while no source answered without it (none
-	/// answered yet, or the last answers failed).
+	/// For another: none while its state says nothing (running, unknown), or while no source that lists it has
+	/// answered successfully.
 	@MainActor init?(_ id: Pi.ID, in directory: PiDirectory) {
 		let found = directory.pi(id)
 		// An own Pi of the account that This Mac's Pi registered as is found as This Mac's.
@@ -214,7 +214,9 @@ enum NamedPiLine: Equatable {
 			return
 		}
 		guard let pi = found else {
-			let answered = directory.sources.contains { if case .loaded = $0.listing { true } else { false } }
+			let answered = directory.sources.contains { source in
+				if source.lists(id), case .loaded = source.listing { true } else { false }
+			}
 			guard answered else { return nil }
 			self = .gone(name: id.name)
 			return
