@@ -52,6 +52,7 @@ public struct PiWindow: View {
 	/// The link's page the window's page was made anew for, if any: part of the page's identity, its route handed to
 	/// the page as it is made.
 	@State private var linked: Linked?
+	@State private var invitation: DirectSource?
 	/// The page the window shows, for Back and Forward.
 	@State private var windowPage = WindowPage()
 	/// The app's open windows (the app gives them), if any.
@@ -76,6 +77,13 @@ public struct PiWindow: View {
 		PiPage(pi: value.pi, route: $routes[value.pi], linkedRoute: link?.route, windowPage: windowPage)
 			.id(PageIdentity(pi: value.pi, link: link?.id))
 			.toolbar { WindowToolbar(windowPage: windowPage, value: $value, downloads: downloads) }
+			.environment(\.joinPi, $invitation)
+			.sheet(item: $invitation) { source in
+				InviteSheet(source: source) { pi, route in
+					linked = Linked(pi: pi, route: route)
+					value.pi = pi
+				}
+			}
 			.toolbar(removing: .title)
 			.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
 			// A Pi of this Mac is named by its identity, a Radius Pi by its listing while the directory has it.
