@@ -15,7 +15,8 @@ extension DirectSource {
 		} else {
 			alert.messageText = String(localized: "Add Pi by URL", bundle: .module)
 			alert.informativeText = String(
-				localized: "Enter a trusted Pi’s HTTPS address only. Sign in separately with a device link.",
+				localized:
+					"Enter a trusted Pi’s HTTPS address only. For a workspace invite, choose Join by Invitation instead.",
 				bundle: .module)
 		}
 		let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 380, height: 24))
@@ -95,7 +96,9 @@ extension DirectConnection {
 			if let link = deviceLink(field.stringValue) { return link }
 			field.stringValue = ""
 			alert.informativeText = String(
-				localized: "Use a device sign-in link from \(host), not a workspace invitation.", bundle: .module)
+				localized:
+					"Use a device link from \(host). For a new person, cancel and choose Join by Invitation in the switcher.",
+				bundle: .module)
 		}
 		throw CancellationError()
 	}

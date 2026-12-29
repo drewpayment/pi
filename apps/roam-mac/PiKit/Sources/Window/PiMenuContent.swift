@@ -50,6 +50,7 @@ struct PiMenuContent: View {
 	}
 
 	@Environment(\.refreshPis) private var refreshPis
+	@Environment(\.joinPi) private var joinPi
 	let directory: PiDirectory
 	let pick: Pick
 	/// Which menu it fills.
@@ -83,6 +84,9 @@ struct PiMenuContent: View {
 						refreshPis()
 						selection.wrappedValue = id
 					}
+				}
+				if let joinPi {
+					Button(String(localized: "Join by Invitation…", bundle: .module)) { joinPi.wrappedValue = direct }
 				}
 				if !pis.isEmpty {
 					SwiftUI.Menu(String(localized: "Manage Direct Pis", bundle: .module)) {

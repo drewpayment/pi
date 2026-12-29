@@ -4,7 +4,7 @@ import Observation
 
 @MainActor
 @Observable
-final class DirectSource: PiSource {
+final class DirectSource: PiSource, Identifiable {
 	let title = String(localized: "Direct connections", bundle: .module)
 	private let defaults: UserDefaults
 	private let probe: @Sendable (URL) async -> Bool
@@ -61,6 +61,11 @@ final class DirectSource: PiSource {
 				if entries[index].state != state { entries[index].state = state }
 			}
 		}
+	}
+
+	/// Validate the local label before spending a one-use invitation.
+	func canAdd(_ origin: URL, name: String) -> Bool {
+		Entry(origin.absoluteString, name: name) != nil
 	}
 
 	func add(_ text: String, name: String = "", replacing id: Pi.ID? = nil) -> Pi.ID? {

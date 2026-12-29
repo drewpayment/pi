@@ -49,6 +49,8 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
           package-manager-cache: false
       - run: npm ci --ignore-scripts && npm run hydrate:model-data
+      - name: Build workspace dependencies for source-based PiKit tests
+        run: npm run build:offline
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pi-env-*
@@ -66,7 +68,7 @@ jobs:
           PI_ROAM_NODE=$(command -v node)
           export PI_ROAM_NODE
           scripts/test-scripts.sh build-app
-          scripts/test-pikit.sh --filter 'Direct|SignInGroupTests|WindowCoverTests|PiRoamCommandTests|LocalPiTests|ThisMacSourceTests|RuntimeCopiesTests'
+          scripts/test-pikit.sh --filter 'Direct|InviteSheetTests|SignInGroupTests|WindowCoverTests|PiRoamCommandTests|LocalPiTests|ThisMacSourceTests|RuntimeCopiesTests'
       - name: Package and smoke-test the extracted ZIP
         run: apps/roam-mac/scripts/package-pre.sh "$RUNNER_TEMP/pieces" "$RUNNER_TEMP/pre"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,5 +100,5 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           gh release create "pi-roam-pre-$VERSION-$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --prerelease --latest=false --title "Pi Roam Pre $VERSION ($GITHUB_RUN_NUMBER)" \
-            --notes "Unofficial Apple Silicon build for macOS 26.2 or later. Ad-hoc signed, not notarized. No automatic updates. [Verification, installation and sign-in](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/roam-mac/PRE.md)." \
+            --notes "Unofficial Apple Silicon build for macOS 26.2 or later. New users can choose Join by Invitation in the Pi switcher. Ad-hoc signed, not notarized. No automatic updates. [Verification, installation and sign-in](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/roam-mac/PRE.md)." \
             Pi-Roam-Pre-arm64.zip SHA256SUMS
