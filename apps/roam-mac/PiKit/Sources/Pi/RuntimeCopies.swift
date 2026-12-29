@@ -13,6 +13,8 @@ import Foundation
 /// The copies of the app's payload, made once per run.
 @MainActor
 final class RuntimeCopies {
+	/// The home these copies run in.
+	let home: PiRoamHome
 	/// Where the copies live.
 	nonisolated let root: URL
 	/// Each payload's copy, made or being made.
@@ -22,21 +24,27 @@ final class RuntimeCopies {
 	private nonisolated let programOf: @Sendable (pid_t) -> URL?
 
 	/// The copies in `root`, `programOf` saying which program a process runs (the system's answer; a test's own).
-	init(root: URL, programOf: @escaping @Sendable (pid_t) -> URL? = systemProgram) {
+	init(root: URL, home: PiRoamHome = .app, programOf: @escaping @Sendable (pid_t) -> URL? = systemProgram) {
 		self.root = root
+		self.home = home
 		self.programOf = programOf
 	}
 
-	/// The copies the app makes, in `~/Library/Application Support/Pi/runtime/`.
-	static func forApp() -> RuntimeCopies {
-		let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-		return RuntimeCopies(root: support.appending(path: "Pi/runtime", directoryHint: .isDirectory))
+	/// The copies the app makes, in its Pi Roam home's Library/Application Support/Pi/runtime/.
+	static func forApp(home: PiRoamHome = .app) -> RuntimeCopies {
+		let support =
+			home.isPre
+			? home.directory.appending(path: "Library/Application Support", directoryHint: .isDirectory)
+			: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+		return RuntimeCopies(root: support.appending(path: "Pi/runtime", directoryHint: .isDirectory), home: home)
 	}
 
 	/// The payload the bundle carries (`Contents/Resources/runtime/` with its `MANIFEST`), if any: a Release build
 	/// carries one, a Debug build none.
 	static func payload(in bundle: Bundle) -> URL? {
 		let runtime = bundle.resourceURL?.appending(path: "runtime", directoryHint: .isDirectory)
+		// Pre is packaged only: a missing manifest must fail the copy, not offer the Terminal's pi-roam.
+		if PiRoamHome(bundleIdentifier: bundle.bundleIdentifier).isPre { return runtime }
 		return runtime.flatMap {
 			FileManager.default.fileExists(atPath: $0.appending(path: "MANIFEST").path(percentEncoded: false))
 				? $0 : nil

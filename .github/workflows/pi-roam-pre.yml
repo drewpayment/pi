@@ -1,0 +1,102 @@
+name: Pi Roam Pre
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/pi-roam-pre.yml'
+      - 'apps/roam-mac/**'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a public GitHub prerelease from main after verification
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  daemons:
+    if: >-
+      github.repository == 'drewpayment/pi' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    uses: ./.github/workflows/env-daemons.yml
+    with:
+      ref: ${{ github.sha }}
+      stamp: true
+
+  package:
+    needs: daemons
+    runs-on: xcode-27
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.pins.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read pinned versions
+        id: pins
+        run: |
+          source apps/roam-mac/scripts/pins/pins.env
+          echo "node=${NODE_VERSION#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version apps/roam/package.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts && npm run hydrate:model-data
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pi-env-*
+          path: packages/env/bin
+      - name: Build the bundled server from this commit
+        run: |
+          chmod -R 755 packages/env/bin
+          npm run pieces:roam:local -- --out "$RUNNER_TEMP/pieces"
+          manifest="$RUNNER_TEMP/pieces/manifest.json"
+          test "$(jq -r .sha "$manifest")" = "$GITHUB_SHA"
+          test "$(jq -r .piEnv "$manifest")" = "$(jq -r .version packages/env/package.json)-build.$(jq -r .build "$manifest")"
+      - name: Test the macOS fork
+        working-directory: apps/roam-mac
+        run: |
+          PI_ROAM_NODE=$(command -v node)
+          export PI_ROAM_NODE
+          scripts/test-scripts.sh build-app
+          scripts/test-pikit.sh --filter 'Direct|SignInGroupTests|WindowCoverTests|PiRoamCommandTests|LocalPiTests|ThisMacSourceTests|RuntimeCopiesTests'
+      - name: Package and smoke-test the extracted ZIP
+        run: apps/roam-mac/scripts/package-pre.sh "$RUNNER_TEMP/pieces" "$RUNNER_TEMP/pre"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Pi-Roam-Pre-arm64
+          path: ${{ runner.temp }}/pre/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: package
+    if: github.repository == 'drewpayment/pi' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Pi-Roam-Pre-arm64
+      - name: Verify and publish only the tested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ $(wc -l < SHA256SUMS) == 1 ]]
+          grep -Ex '[0-9a-f]{64}  Pi-Roam-Pre-arm64\.zip' SHA256SUMS
+          sha256sum -c SHA256SUMS
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "pi-roam-pre-$VERSION-$GITHUB_RUN_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "Pi Roam Pre $VERSION ($GITHUB_RUN_NUMBER)" \
+            --notes "Unofficial Apple Silicon build for macOS 26.2 or later. Ad-hoc signed, not notarized. No automatic updates. [Verification, installation and sign-in](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/apps/roam-mac/PRE.md)." \
+            Pi-Roam-Pre-arm64.zip SHA256SUMS

@@ -31,7 +31,7 @@ test_the_feed_or_the_key_alone_fails() {
 }
 
 test_another_variant_fails() {
-	expect_failure "PI_VARIANT is stable, not dev or public" build PI_VARIANT=stable
+	expect_failure "PI_VARIANT is stable, not dev, pre or public" build PI_VARIANT=stable
 }
 
 # What a copy of build-app.sh in a repository of its own, committed at $1, with Pi Roam's version $2 and the variant $3
@@ -69,6 +69,12 @@ test_the_minute_is_the_utc_minute() {
 	local said
 	said="$(built 2026-12-10T00:30:00+02:00 1.10.0 "" "Pi Roam Dev.app")"
 	[ "$said" = "PI_VARIANT=dev CURRENT_PROJECT_VERSION=202612092230 MARKETING_VERSION=1.10.0 " ] || fail "$said"
+}
+
+test_the_pre_variant_is_pi_roam_pre_app() {
+	local said
+	said="$(built 2026-12-10T03:14:59Z 1.12.0 pre "Pi Roam Pre.app")"
+	[ "$said" = "PI_VARIANT=pre CURRENT_PROJECT_VERSION=202612100314 MARKETING_VERSION=1.12.0 " ] || fail "$said"
 }
 
 test_the_public_variant_is_pi_roam_app() {

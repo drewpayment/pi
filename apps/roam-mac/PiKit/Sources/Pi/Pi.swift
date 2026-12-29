@@ -127,7 +127,7 @@ extension Pi.ID {
 
 	/// How a window reaches it where no source says: a Pi of this Mac at its data directory in the Pis folder of `home`,
 	/// a Radius Pi through the default Pi's Radius connection (RadiusConnection.swift).
-	func presumedRoute(home: URL = .homeDirectory) -> Pi.Route {
+	func presumedRoute(home: URL = PiRoamHome.app.directory) -> Pi.Route {
 		switch self {
 		case .direct(let origin): .direct(origin: origin)
 		case .local(let name):

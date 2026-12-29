@@ -13,7 +13,7 @@
 //   a second, measured);
 // - `warm`: the copy's `node --version`;
 // - `start`: the copy's `pi-roam [--pi <name>] start`, bounded, in that environment with the app's home folder as
-//   `HOME`, from there (PiRoamCommand.swift's `piRoamEnvironment`). Its output carries an owner link: never read. A
+//   `HOME`, from there (PiRoamCommand.swift's `PiRoamHome`). Its output carries an owner link: never read. A
 //   failure shows Pi Roam's last line and the log it names: the app hardcodes no path of the Pi's files;
 // - `restart`: the copy's `pi-roam restart`, run as the start is: it stops the Pi that runs and starts the copy's;
 // - `stop`: the copy's `pi-roam [--pi <name>] stop`, bounded, in the app's own environment, when the person switches
@@ -182,7 +182,12 @@ final class LocalPi {
 			}
 		case .warm(let copy):
 			Task {
-				let ended = (try? await ChildProcess.run(copy.node, ["--version"], deadline: Self.warmDeadline))?.end
+				let home = copies.home
+				let ended =
+					(try? await ChildProcess.run(
+						copy.node, ["--version"],
+						environment: home.isPre ? home.environment(ProcessInfo.processInfo.environment) : nil,
+						directory: home.isPre ? home.directory : nil, deadline: Self.warmDeadline))?.end
 				if ended == .exited(0) { return apply(.warmed) }
 				Logger.localPi.error(
 					"local Pi: Node did not run: \(ended.map { "\($0)" } ?? "no start", privacy: .public)")
@@ -229,9 +234,13 @@ final class LocalPi {
 	) async -> LocalPiMachine.Event {
 		let outcome: ChildOutcome
 		do {
+			let home = copies.home
+			// A separate HOME alone would still take the official default Pi's port (8799).
+			let port = home.isPre && name == Pi.defaultName ? ["--port", "0"] : []
 			outcome = try await ChildProcess.run(
-				copy.node, Self.arguments(copy, name, command) + flags, environment: piRoamEnvironment(environment),
-				directory: .homeDirectory, deadline: deadline)
+				copy.node, Self.arguments(copy, name, command) + port + flags,
+				environment: home.environment(environment),
+				directory: home.directory, deadline: deadline)
 		} catch {
 			Logger.localPi.error("local Pi: pi-roam did not start: \(String(describing: error), privacy: .public)")
 			return .failed(.notSpawned)
@@ -257,7 +266,8 @@ final class LocalPi {
 			let copy = try await copies.copy(of: payload)
 			let outcome = try await ChildProcess.run(
 				copy.node, Self.arguments(copy, name, "stop"),
-				environment: piRoamEnvironment(ProcessInfo.processInfo.environment), directory: .homeDirectory,
+				environment: copies.home.environment(ProcessInfo.processInfo.environment),
+				directory: copies.home.directory,
 				deadline: Self.stopDeadline)
 			Logger.localPi.info(
 				"local Pi \(name, privacy: .public): pi-roam stop ended \(String(describing: outcome.end), privacy: .public)"
