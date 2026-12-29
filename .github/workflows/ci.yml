@@ -58,8 +58,14 @@ jobs:
       # The checkout has no tags; the released changelog sections are compared with the newest release tag.
       - name: Fetch the newest release tag
         run: |
-          tag=$(git ls-remote --tags --sort=-v:refname origin 'v*.*.*' | grep -v '\^{}' | head -1 | sed 's#.*refs/tags/##')
-          git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          # Pre has no upstream release tags. Compare against the version this fork builds.
+          if [ "$GITHUB_REPOSITORY" = drewpayment/pi ]; then
+            tag="v$(node -p 'require("./apps/roam/package.json").version')"
+            git fetch --depth=1 https://github.com/earendil-works/pi.git "refs/tags/$tag:refs/tags/$tag"
+          else
+            tag=$(git ls-remote --tags --sort=-v:refname origin 'v*.*.*' | grep -v '\^{}' | head -1 | sed 's#.*refs/tags/##')
+            git fetch --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          fi
 
       - name: Check released changelog sections
         run: npm run check:released-changelogs
