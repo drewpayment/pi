@@ -175,7 +175,7 @@ extension WindowStateTests.Search {
 
 		/// The window signs out exactly on a `signedOut` that counts (the latest `hello`'s number or a newer one)
 		/// over a document of the Pi with no navigation under way, or at a navigation's settled end that kept one
-		/// (the header; ERNDL-1474, section 6).
+		/// (the header; ERNDL-1474, section 6), or when the person cancels the device-link prompt.
 		case signedOutExactlyWhenItCounts
 		/// A `signedOut` that does not count (older than the latest `hello`, none sent, no document of the Pi, the
 		/// fallback) changes nothing (ERNDL-1474, section 6; `signedOut`: "the fallback waits for the person").
@@ -408,6 +408,8 @@ extension WindowStateTests.Search {
 					case .signedOut(let sequence):
 						from.signedOutCounts(sequence, latestHello: from.latestHello) && !from.isNavigating
 					case .navigationEnded(settled: true): from.keptSignedOut
+					case .checked(.cancelled): StateKind(from) == .checking
+					case .redeemed(.cancelled): StateKind(from) == .redeeming
 					default: false
 					}
 				return (StateKind(to) == .signedOut) == signsOut
@@ -693,7 +695,7 @@ extension WindowStateTests.Search {
 
 	/// A `check` result's case, without its values.
 	enum CheckedKind: CaseIterable, Sendable {
-		case valid, none, refused, failed
+		case valid, none, refused, cancelled, failed
 
 		/// The case of `checked`.
 		init(_ checked: WindowState.Checked) {
@@ -701,6 +703,7 @@ extension WindowStateTests.Search {
 			case .valid: self = .valid
 			case .none: self = .none
 			case .refused: self = .refused
+			case .cancelled: self = .cancelled
 			case .failed: self = .failed
 			}
 		}
@@ -708,13 +711,14 @@ extension WindowStateTests.Search {
 
 	/// A `redeem` result's case, without its values.
 	enum RedeemedKind: CaseIterable, Sendable {
-		case kept, refused, failed
+		case kept, refused, cancelled, failed
 
 		/// The case of `redeemed`.
 		init(_ redeemed: WindowState.Redeemed) {
 			switch redeemed {
 			case .kept: self = .kept
 			case .refused: self = .refused
+			case .cancelled: self = .cancelled
 			case .failed: self = .failed
 			}
 		}
@@ -756,10 +760,12 @@ extension WindowStateTests.Search {
 		static let events: [WindowState.Event] =
 			routes.map { .signInStarted(route: $0) } + routes.map { .lost(route: $0) }
 			+ origins.map { .connected(origin: $0) } + [.noPi, .waited]
-			+ [WindowState.Checked.valid(measured: false), .valid(measured: true), .none, .refused, .failed].map {
-				.checked($0)
-			}
-			+ [WindowState.Redeemed.kept(measured: false), .kept(measured: true), .refused, .failed].map {
+			+ [
+				WindowState.Checked.valid(measured: false), .valid(measured: true), .none, .refused, .cancelled,
+				.failed,
+			]
+			.map { .checked($0) }
+			+ [WindowState.Redeemed.kept(measured: false), .kept(measured: true), .refused, .cancelled, .failed].map {
 				.redeemed($0)
 			}
 			+ numbers.map { .signedOut(sequence: $0) } + numbers.map { .ready(sequence: $0) }

@@ -61,8 +61,10 @@ extension CommandChannel: PiConnection {
 extension Pi.Route {
 	/// The connection that reaches the Pi this way, and the identifier of the Pi's website data store
 	/// (PiDataStore.swift), made once for both: a data directory's link moved meanwhile cannot sign another Pi in.
-	func connection() -> (connection: any PiConnection, dataStoreID: UUID) {
+	func connection(signInDialogs: PageDialogs? = nil) -> (connection: any PiConnection, dataStoreID: UUID) {
 		switch self {
+		case .direct(let origin):
+			return (DirectConnection(address: origin, dialogs: signInDialogs), piDataStoreID(direct: origin))
 		case .socket(let dataDirectory):
 			let directory = piDataDirectory(dataDirectory)
 			return (CommandChannel(dataDirectory: directory), piDataStoreID(for: directory))

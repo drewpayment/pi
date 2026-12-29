@@ -1183,6 +1183,35 @@ import Testing
 		}
 	}
 
+	// drewpayment/pi#1: Cancel belongs to the window, even if SwiftUI replaced its task or left a gap.
+	@Test(arguments: [false, true])
+	func cancellingDirectSignInAcrossRuns(betweenRuns: Bool) async throws {
+		try await window { window in
+			let connection = window.pi.connection
+			connection.holdsLinks = true
+			connection.linkError = CancellationError()
+			try await window.openSignIn()
+			try await until("the device link requested") { connection.linkAsks == 1 }
+			window.runs[0].cancel()
+			await window.runs[0].value
+			if betweenRuns {
+				connection.release()
+				try await until("the first turn ended") { window.model.post == nil }
+			}
+			window.run()
+			try await until("the second run started") { window.model.runs == 2 }
+			connection.release()
+			try await until("the second run picked up the window") { connection.keptUp == 2 }
+			try #require(window.state == .signedOut(origin: window.pi.origin))
+			#expect(connection.asks == 1 && signIns(window) == 1 && window.pi.posts == 0)
+			#expect(!window.model.machine.recovered && window.view.stoppedAnswering == 0)
+			connection.linkError = nil
+			window.model.signIn()
+			try await window.show()
+			#expect(connection.linkAsks == 2 && window.pi.posts == 1)
+		}
+	}
+
 	@Test func `a run started again while its link is asked for posts no stale link`() async throws {
 		try await window { window in
 			window.pi.connection.holdsLinks = true

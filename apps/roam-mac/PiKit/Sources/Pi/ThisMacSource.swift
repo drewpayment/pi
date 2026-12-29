@@ -138,7 +138,7 @@ final class ThisMacSource: PiSource {
 	nonisolated private static func dataDirectory(of pi: Pi) -> URL? {
 		switch pi.routes.first {
 		case .socket(let dataDirectory): piDataDirectory(dataDirectory)
-		case .radius, nil: nil
+		case .radius, .direct, nil: nil
 		}
 	}
 

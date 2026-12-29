@@ -22,6 +22,8 @@ final class StandInConnection: PiConnection {
 	var holdsAsks = false
 	/// Whether asks for a link wait for the test (`release`).
 	var holdsLinks = false
+	/// What asking for a link throws instead of giving one, if anything.
+	var linkError: (any Error)?
 	/// The asks waiting for the test.
 	private var held: [CheckedContinuation<Void, Never>] = []
 	/// How the window waits before it asks again.
@@ -48,6 +50,7 @@ final class StandInConnection: PiConnection {
 	@MainActor func signInLink(for origin: URL) async throws -> URL {
 		linkAsks += 1
 		if holdsLinks { await withCheckedContinuation { held.append($0) } }
+		if let linkError { throw linkError }
 		links += 1
 		return URL(string: origin.absoluteString + "/_pi-roam/sign-in/owner/#token-\(links)")!
 	}

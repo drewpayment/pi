@@ -51,6 +51,19 @@ import Testing
 		#expect(NamedPiLine(dev, in: directory(.failed(why: "gone", [.standIn("default")]))) == nil, "no answer")
 	}
 
+	// drewpayment/pi#2: Direct connections answer before This Mac has listed its Pis.
+	@Test func aLoadedDirectSourceCannotSayALocalPiIsGone() throws {
+		let dev = Pi.ID.local(name: "dev")
+		let thisMac = StandInSource(.loading)
+		let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+		let directory = PiDirectory(sources: [thisMac, DirectSource(defaults: defaults)])
+		#expect(NamedPiLine(dev, in: directory) == nil)
+		thisMac.listing = .failed(why: "no answer", [])
+		#expect(NamedPiLine(dev, in: directory) == nil)
+		thisMac.listing = .loaded([])
+		#expect(NamedPiLine(dev, in: directory) == .gone(name: "dev"))
+	}
+
 	@Test func aRadiusPiIsOfflineItsAccountSignedOutOrNothingUnlessThisMacsPiRegisteredAsIt() {
 		let id = Pi.ID.radius(
 			gateway: "https://radius.pi.dev", organization: "org", server: "0b5f2c3e-1a2b-4c3d-8e9f-a0b1c2d3e4f5")

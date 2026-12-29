@@ -44,6 +44,11 @@ func piDataStoreID(gateway: String, organization: String, server: String) -> UUI
 	piDataStoreID(key: "radius:\(gateway)/\(organization)/\(server)")
 }
 
+/// A direct Pi has its own persistent store, including when only the port differs.
+func piDataStoreID(direct origin: URL) -> UUID {
+	piDataStoreID(key: "direct:\(origin.absoluteString)")
+}
+
 /// The identifier of the data store of the Pi `key` names: the first 16 bytes of SHA-256 of `pi-roam:<key>`.
 private func piDataStoreID(key: String) -> UUID {
 	let digest = Array(SHA256.hash(data: Data("pi-roam:\(key)".utf8)))

@@ -215,6 +215,9 @@ struct WindowMachine: Equatable {
 			switch checked {
 			case .valid(let measured): return signedIn(origin, measured: measured)
 			case .none, .refused: return redeem(origin, refusedOnce: false)
+			case .cancelled:
+				state = .signedOut(origin: origin)
+				return []
 			case .failed: return unreachable(origin, document: false, before: [])
 			}
 		case (.redeeming(let origin, let refusedOnce), .redeemed(let redeemed)):
@@ -223,6 +226,9 @@ struct WindowMachine: Equatable {
 			// The link was used up before the app redeemed it (someone asked for another): a fresh one once more.
 			case .refused where !refusedOnce: return redeem(origin, refusedOnce: true)
 			case .refused: return fallback(origin, .signInRefused, document: false)
+			case .cancelled:
+				state = .signedOut(origin: origin)
+				return []
 			case .failed: return unreachable(origin, document: false, before: [])
 			}
 		default:
@@ -510,7 +516,7 @@ enum WindowState: Equatable {
 	case checking(origin: URL)
 	/// Redeeming a fresh owner link; `refusedOnce`: the link before was refused (used up meanwhile).
 	case redeeming(origin: URL, refusedOnce: Bool)
-	/// The page said it has no sign-in: the cover offers Sign in.
+	/// The page has no sign-in or the person cancelled the device-link prompt: the cover offers Sign in.
 	case signedOut(origin: URL)
 	/// Signed in: the route loads once the window's first safe areas are measured; a page `hello` or a commit of a
 	/// document of the Pi meanwhile (`helloOwed`) has the app say `hello` then, once it has values to say it with
@@ -650,7 +656,7 @@ enum WindowState: Equatable {
 		case notReady
 	}
 
-	/// What the `check` script found.
+	/// What the `check` effect found.
 	enum Checked: Equatable {
 		/// `/_pi-roam/signed-in` accepted the kept sign-in; `measured`: the window's safe areas are there already.
 		case valid(measured: Bool)
@@ -658,6 +664,8 @@ enum WindowState: Equatable {
 		case none
 		/// `/_pi-roam/signed-in` refused the kept sign-in (401); it stays kept until a redeem replaces it.
 		case refused
+		/// The person cancelled a device-link prompt this window joined before its run restarted.
+		case cancelled
 		/// The document was not `/_pi-roam/signed-in` any more, or the Pi answered otherwise or not at all.
 		case failed
 	}
@@ -668,6 +676,8 @@ enum WindowState: Equatable {
 		case kept(measured: Bool)
 		/// Pi Roam refused the link (403): used up or expired.
 		case refused
+		/// The person cancelled the device-link prompt.
+		case cancelled
 		/// No link, another answer (a redirect included), or the document was not `/_pi-roam/signed-in` any more.
 		case failed
 	}
@@ -682,7 +692,7 @@ enum WindowState: Equatable {
 		case noPi
 		/// The wait is over.
 		case waited
-		/// The `check` script's result.
+		/// The `check` effect's result.
 		case checked(Checked)
 		/// The `redeem` effect's result.
 		case redeemed(Redeemed)
